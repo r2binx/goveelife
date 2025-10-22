@@ -95,7 +95,8 @@ class GoveeLifeLight(LightEntity, GoveeLifePlatformEntity, RestoreEntity):
         self._current_scene = None
         self._dynamic_scenes = []
         self._scene_value_map = {}
-        
+        self._last_color_mode = None  # Track the last color mode set
+
         _LOGGER.info("%s - %s: Device capabilities:", self._api_id, self._identifier)
         for cap in self._device_cfg.get('capabilities', []):
             _LOGGER.info("%s - %s: - Capability: type=%s, instance=%s", 
@@ -213,10 +214,16 @@ class GoveeLifeLight(LightEntity, GoveeLifePlatformEntity, RestoreEntity):
     @property
     def color_mode(self) -> ColorMode | str | None:
         """Return the color mode of the light."""
-        if self._support_color_temp and self.color_temp_kelvin is not None:
-            return ColorMode.COLOR_TEMP
-        elif self._support_color:
+        # If we have a tracked mode, use it
+        if self._last_color_mode:
+            return self._last_color_mode
+
+        # Otherwise, determine based on capabilities
+        # Prefer RGB if both are supported
+        if self._support_color:
             return ColorMode.RGB
+        elif self._support_color_temp:
+            return ColorMode.COLOR_TEMP
         elif self._support_brightness:
             return ColorMode.BRIGHTNESS
         else:
@@ -344,8 +351,9 @@ class GoveeLifeLight(LightEntity, GoveeLifePlatformEntity, RestoreEntity):
                     }
                     if await async_GoveeAPI_ControlDevice(self.hass, self._entry_id, self._device_cfg, state_capability):
                         self._current_scene = effect_name
+                        self._last_color_mode = None  # Clear color mode when scene is active
                         self.async_write_ha_state()
-                        _LOGGER.info("%s - %s: Scene set successfully: %s", 
+                        _LOGGER.info("%s - %s: Scene set successfully: %s",
                                     self._api_id, self._identifier, effect_name)
                 else:
                     _LOGGER.warning("%s - %s: Effect not found: %s", self._api_id, self._identifier, effect_name)
@@ -369,6 +377,7 @@ class GoveeLifeLight(LightEntity, GoveeLifePlatformEntity, RestoreEntity):
                     "value": kwargs[ATTR_COLOR_TEMP_KELVIN]
                 }
                 if await async_GoveeAPI_ControlDevice(self.hass, self._entry_id, self._device_cfg, state_capability):
+                    self._last_color_mode = ColorMode.COLOR_TEMP
                     self.async_write_ha_state()
 
             if ATTR_RGB_COLOR in kwargs and self._support_color:
@@ -378,6 +387,7 @@ class GoveeLifeLight(LightEntity, GoveeLifePlatformEntity, RestoreEntity):
                     "value": self._getIfromRGB(kwargs[ATTR_RGB_COLOR])
                 }
                 if await async_GoveeAPI_ControlDevice(self.hass, self._entry_id, self._device_cfg, state_capability):
+                    self._last_color_mode = ColorMode.RGB
                     self.async_write_ha_state()
             
             if not self.is_on:
